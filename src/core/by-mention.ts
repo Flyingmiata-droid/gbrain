@@ -90,6 +90,12 @@ export interface BuildGazetteerOpts {
    * raw title match). Merged with DEFAULT_IGNORE_LIST.
    */
   extraIgnore?: string[];
+  /**
+   * TODO-1: pack-driven entity types. When provided (callers pass
+   * entityTypesFromPack(pack.manifest)), the gazetteer is built from these
+   * page types instead of the hardcoded LINKABLE_ENTITY_TYPES floor.
+   */
+  entityTypes?: string[];
 }
 
 export interface FindMentionsOpts {
@@ -156,13 +162,13 @@ export async function buildGazetteer(
   engine: BrainEngine,
   opts: BuildGazetteerOpts = {},
 ): Promise<Gazetteer> {
-  const typeList = LINKABLE_ENTITY_TYPES.map(t => `'${t}'`).join(', ');
+  const types = opts.entityTypes ?? [...LINKABLE_ENTITY_TYPES];
   const rows = await engine.executeRaw<{ slug: string; source_id: string | null; title: string | null }>(
     `SELECT slug, source_id, title
      FROM pages
-     WHERE type IN (${typeList})
+     WHERE type = ANY($1)
        AND deleted_at IS NULL`,
-    [],
+    [types],
   );
 
   // Pre-build the existing-slug Set so the ignore-list rule can check

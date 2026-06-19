@@ -1804,7 +1804,10 @@ export interface BrainEngine {
 
   // Stats + health
   getStats(): Promise<BrainStats>;
-  getHealth(): Promise<BrainHealth>;
+  // TODO-1: entityTypes selects which page types count as graph entities for
+  // link_coverage / timeline_coverage / most-connected. Defaults to the legacy
+  // ['person','company'] so un-threaded callers are unchanged.
+  getHealth(entityTypes?: string[]): Promise<BrainHealth>;
 
   // Ingest log
   logIngest(entry: IngestLogInput): Promise<void>;

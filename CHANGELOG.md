@@ -2,6 +2,59 @@
 
 All notable changes to GBrain will be documented in this file.
 
+## [0.42.43.0] - 2026-06-19
+
+**Custom types in your schema pack now count toward entity coverage, auto-links, and doctor checks — not just `person` and `company`.**
+
+If your brain runs a schema pack that defines types like `ticker`, `strategy`, `fund`, or `researcher` as entity types, those pages were invisible to gbrain's entity graph machinery. `gbrain doctor` reported "No entity pages, not applicable" even with dozens of ticker or strategy pages in the brain. Auto-link gazetteer construction and onboarding coverage checks had the same blind spot. The entity type list was hardcoded to `person` and `company`; any type your pack defined as an entity was silently excluded.
+
+After this fix, gbrain reads which types your active schema pack marks as entities and uses that list everywhere: doctor's entity link and timeline coverage checks, the gazetteer that drives `gbrain extract links --by-mention`, and onboarding coverage probes. If your pack defines `ticker` as an entity type, ticker pages count in coverage scores and auto-link output.
+
+No config change is needed. Brains without a custom pack, or packs that only declare `person` and `company`, see identical behavior.
+
+**The numbers on a trading brain (5 ticker pages + 14 strategy pages):**
+
+| Check | Before | After |
+|---|---|---|
+| Entity link coverage | "No entity pages, not applicable" | 42% +/- 14.2% (19 entity pages) |
+| Timeline coverage | "No entity pages, not applicable" | 8% |
+| `gbrain doctor` graph_coverage | "No entity pages" | Entity link coverage 16%, timeline 5% (19 entity pages) |
+
+The pack-aware entity list is read from your active pack at file-plane priority (`loadConfig()`), which is the same resolution tier as the read-side. All entity type lists are bound as SQL parameters (never string-interpolated into queries).
+
+### To take advantage of v0.42.43.0
+
+`gbrain upgrade`. No configuration needed. If `gbrain doctor` was reporting "No entity pages, not applicable" despite your pack defining custom entity types, re-run `gbrain doctor` after upgrade and you will see real coverage scores for those pages.
+
+### Itemized changes
+
+**Schema pack helpers:**
+- New `src/core/schema-pack/entity-types.ts`: `entityTypesFromPack(pack)` reads `primitive: entity` types from the resolved pack; `DEFAULT_ENTITY_TYPES = ['person', 'company']` is the backward-compat fallback.
+- `src/core/schema-pack/index.ts`: exports `entityTypesFromPack` and `DEFAULT_ENTITY_TYPES`.
+
+**Doctor (`src/commands/doctor.ts`):**
+- `graph_coverage` check loads the active pack via `loadConfig()` and passes the entity type list to `getHealth` and two `executeRaw` coverage queries.
+
+**Extract (`src/commands/extract.ts`):**
+- `entityTypesForGazetteer()` helper resolves pack entity types; threaded into both `buildGazetteer` call sites.
+
+**Engine interface (`src/core/engine.ts`):**
+- `getHealth(entityTypes?: string[])` — added optional param; existing callers with no argument continue to use the defaults.
+
+**Engine implementations (`src/core/postgres-engine.ts`, `src/core/pglite-engine.ts`):**
+- Both engines accept the optional `entityTypes` array and bind it as a SQL array param (`= ANY(...)`) at the two coverage query sites. No string-interpolated type lists.
+
+**By-mention gazetteer (`src/core/by-mention.ts`):**
+- `BuildGazetteerOpts.entityTypes?` added; the gazetteer query is parameterized on it.
+
+**Onboarding checks (`src/core/onboard/checks.ts`):**
+- `entityTypesForChecks()` helper + `ONBOARD_ENTITY_FALLBACK`; both entity coverage checks pass the pack-resolved list.
+
+**Tests:**
+- `test/entity-types-pack.test.ts`: unit tests for `entityTypesFromPack` (pack-defined types, fallback, default).
+- `test/getHealth-entity-types.test.ts`: PGLite integration — verifies `$1` array binding, explicit param override, and default fallback.
+- `test/by-mention-pack.test.ts`: gazetteer shape for pack-defined vs. default entity types.
+
 ## [0.42.42.0] - 2026-06-12
 
 **`gbrain query` no longer pays a flat 10-second exit tax on managed Postgres behind a transaction-mode pooler — and CLI exit codes finally tell the truth on PGLite.** On deployments where the pooler holds sockets open past the bounded pool drain (gbrain#2084, a residual of gbrain#1972), every query printed its results and then sat for 10 seconds until the force-exit banner fired. The cause was two-layered: the hard-deadline timer was armed *before* the operation handler, so a multi-second search on a large brain burned the teardown budget (and any operation slower than 10 seconds was silently killed mid-run with exit 0 and truncated output); and the CLI never exited explicitly on success — it waited for Bun's event loop to drain, which a stuck pooler socket can hold open forever.

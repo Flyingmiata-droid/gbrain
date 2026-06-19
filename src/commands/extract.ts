@@ -872,7 +872,8 @@ Status (v0.42):
         // gazetteer; saves an entire pass on big brains. When only one
         // flag is set, the other extractor skips silently.
         const { buildGazetteer: buildGz } = await import('../core/by-mention.ts');
-        const sharedGazetteer = (byMention || ner) ? await buildGz(engine) : undefined;
+        const gzEntityTypes = await entityTypesForGazetteer();
+        const sharedGazetteer = (byMention || ner) ? await buildGz(engine, { entityTypes: gzEntityTypes }) : undefined;
         if (byMention) {
           const r = await extractMentionsFromDb(engine, dryRun, jsonMode, typeFilter, since, { sourceIdFilter });
           result.links_created += r.created;
@@ -1717,6 +1718,25 @@ async function extractStaleFromDB(
 }
 
 /**
+ * TODO-1: resolve pack-declared entity types for the auto-link gazetteer.
+ * Returns undefined on pack-load failure or when the pack declares no entity
+ * types, so buildGazetteer falls back to its LINKABLE_ENTITY_TYPES floor
+ * (legacy behavior preserved).
+ */
+async function entityTypesForGazetteer(): Promise<string[] | undefined> {
+  try {
+    const { loadActivePack } = await import('../core/schema-pack/load-active.ts');
+    const { loadConfig: loadCfgForPack } = await import('../core/config.ts');
+    const { entityTypesFromPack } = await import('../core/schema-pack/index.ts');
+    const pack = await loadActivePack({ cfg: loadCfgForPack(), remote: false });
+    const types = entityTypesFromPack(pack.manifest);
+    return types.length > 0 ? types : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * v0.41.18.0 Part B (migration #1 of #1409) — auto-link body-text entity
  * mentions to known entity pages.
  *
@@ -1744,7 +1764,7 @@ async function extractMentionsFromDb(
 
   // Build gazetteer once per run. Skip everything if there are no
   // linkable entities — vacuous truth, no mentions to find.
-  const gazetteer = await buildGazetteer(engine);
+  const gazetteer = await buildGazetteer(engine, { entityTypes: await entityTypesForGazetteer() });
   if (gazetteer.size === 0) {
     if (jsonMode) {
       process.stdout.write(JSON.stringify({ event: 'no_gazetteer', message: 'no linkable entity pages found; nothing to scan' }) + '\n');

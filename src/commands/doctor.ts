@@ -5642,9 +5642,24 @@ export async function buildChecks(
   // condition is a false positive. Closes #530.
   progress.heartbeat('graph_coverage');
   try {
-    const health = await engine.getHealth();
+    // TODO-1: entity detection reads the active schema pack instead of a
+    // hardcoded type list. Pack-load failure falls back to the legacy
+    // person/company floor so the diagnostic still runs.
+    let entityTypes: string[];
+    try {
+      const { loadActivePack } = await import('../core/schema-pack/load-active.ts');
+      const { loadConfig: loadCfgForPack } = await import('../core/config.ts');
+      const { entityTypesFromPack } = await import('../core/schema-pack/index.ts');
+      const gcPack = await loadActivePack({ cfg: loadCfgForPack(), remote: false });
+      entityTypes = entityTypesFromPack(gcPack.manifest);
+    } catch {
+      const { DEFAULT_ENTITY_TYPES } = await import('../core/schema-pack/index.ts');
+      entityTypes = [...DEFAULT_ENTITY_TYPES];
+    }
+    const health = await engine.getHealth(entityTypes);
     const entityCount = (await engine.executeRaw<{ count: number }>(
-      "SELECT COUNT(*)::int AS count FROM pages WHERE type IN ('entity', 'person', 'company', 'organization')",
+      'SELECT COUNT(*)::int AS count FROM pages WHERE type = ANY($1)',
+      [entityTypes],
     ))[0]?.count ?? 0;
 
     // Compute coverage against eligible entities only — exclude test fixtures
@@ -5655,7 +5670,7 @@ export async function buildChecks(
     const eligibleStats = (await engine.executeRaw<{ entities: number; linked_from: number; timeline: number }>(
       `WITH eligible AS (
         SELECT id FROM pages
-        WHERE type IN ('entity','person','company','organization')
+        WHERE type = ANY($1)
           AND slug NOT LIKE 'tools/gbrain/test/%'
           AND slug <> 'templates/new-person'
       )
@@ -5663,6 +5678,7 @@ export async function buildChecks(
         (SELECT count(*)::int FROM eligible) AS entities,
         (SELECT count(DISTINCT from_page_id)::int FROM links WHERE from_page_id IN (SELECT id FROM eligible)) AS linked_from,
         (SELECT count(DISTINCT page_id)::int FROM timeline_entries WHERE page_id IN (SELECT id FROM eligible)) AS timeline`,
+      [entityTypes],
     ))[0] ?? { entities: entityCount, linked_from: 0, timeline: 0 };
 
     const eligibleEntityCount = Number(eligibleStats.entities ?? entityCount);

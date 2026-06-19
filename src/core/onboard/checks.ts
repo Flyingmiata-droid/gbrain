@@ -45,6 +45,30 @@ async function safeCount(engine: BrainEngine, sql: string, params: unknown[] = [
   }
 }
 
+const ONBOARD_ENTITY_FALLBACK = ['person', 'company', 'organization', 'entity'];
+
+/**
+ * TODO-1: pack-driven entity types for onboard coverage checks. Resolves the
+ * active pack from the file-plane (loadConfig), matching the read-side
+ * (loadActivePackBestEffort / search / whoknows) so entity coverage agrees
+ * with graph_coverage and retrieval. A bare cfg:null load would fall through
+ * to the tier-7 gbrain-base default and ignore the home-config pack. Falls
+ * back to the legacy person/company/organization/entity list on pack-load
+ * failure or when the pack declares no entity types.
+ */
+async function entityTypesForChecks(): Promise<string[]> {
+  try {
+    const { loadActivePack } = await import('../schema-pack/load-active.ts');
+    const { loadConfig } = await import('../config.ts');
+    const { entityTypesFromPack } = await import('../schema-pack/index.ts');
+    const active = await loadActivePack({ cfg: loadConfig(), remote: false }).catch(() => null);
+    const types = active ? entityTypesFromPack(active.manifest) : [];
+    return types.length > 0 ? types : ONBOARD_ENTITY_FALLBACK;
+  } catch {
+    return ONBOARD_ENTITY_FALLBACK;
+  }
+}
+
 /**
  * embed_staleness: count of chunks awaiting embedding.
  *
@@ -115,12 +139,14 @@ export async function checkEmbedStaleness(
 export async function checkEntityLinkCoverage(
   engine: BrainEngine,
 ): Promise<OnboardCheckResult> {
+  const entityTypes = await entityTypesForChecks();
   // Total entity pages
   const totalEntities = await safeCount(
     engine,
     `SELECT COUNT(*) AS count FROM pages
-       WHERE type IN ('person', 'company', 'organization', 'entity')
+       WHERE type = ANY($1)
          AND deleted_at IS NULL`,
+    [entityTypes],
   );
 
   if (totalEntities === 0) {
@@ -142,10 +168,11 @@ export async function checkEntityLinkCoverage(
     engine,
     `SELECT COUNT(*) AS count FROM (
        SELECT p.id FROM pages p ${sampleClause}
-       WHERE p.type IN ('person', 'company', 'organization', 'entity')
+       WHERE p.type = ANY($1)
          AND p.deleted_at IS NULL
          AND EXISTS (SELECT 1 FROM links l WHERE l.to_page_id = p.id)
      ) sub`,
+    [entityTypes],
   );
   const sampleSize = useSample
     ? Math.max(1, Math.round(totalEntities * (samplePct / 100)))
@@ -211,11 +238,13 @@ export async function checkEntityLinkCoverage(
 export async function checkTimelineCoverage(
   engine: BrainEngine,
 ): Promise<OnboardCheckResult> {
+  const entityTypes = await entityTypesForChecks();
   const totalEntities = await safeCount(
     engine,
     `SELECT COUNT(*) AS count FROM pages
-       WHERE type IN ('person', 'company', 'organization', 'entity')
+       WHERE type = ANY($1)
          AND deleted_at IS NULL`,
+    [entityTypes],
   );
 
   if (totalEntities === 0) {
@@ -235,10 +264,11 @@ export async function checkTimelineCoverage(
     engine,
     `SELECT COUNT(*) AS count FROM (
        SELECT p.id FROM pages p ${sampleClause}
-       WHERE p.type IN ('person', 'company', 'organization', 'entity')
+       WHERE p.type = ANY($1)
          AND p.deleted_at IS NULL
          AND EXISTS (SELECT 1 FROM timeline_entries t WHERE t.page_id = p.id)
      ) sub`,
+    [entityTypes],
   );
   const sampleSize = useSample
     ? Math.max(1, Math.round(totalEntities * (samplePct / 100)))

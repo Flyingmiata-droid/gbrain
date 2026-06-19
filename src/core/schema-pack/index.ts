@@ -114,6 +114,11 @@ export {
 } from './expert-types.ts';
 
 export {
+  entityTypesFromPack,
+  DEFAULT_ENTITY_TYPES,
+} from './entity-types.ts';
+
+export {
   extractableTypesFromPack,
   extractableSpecsFromPack,
   getExtractableSpec,
